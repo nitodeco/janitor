@@ -22,7 +22,7 @@ jobs:
           cargo test --locked
       - name: Build static binaries
         run: bash .github/build-linux.sh
-      - name: Verify timers and run a review with a test agent
+      - name: Verify timers and switch between test agents
         run: |
           cat > "$RUNNER_TEMP/codex" <<'AGENT'
           #!/bin/bash
@@ -46,6 +46,26 @@ jobs:
           systemctl is-active janitor-review.timer
           sudo systemctl start janitor-review.service
           sudo janitor status | grep review-complete
+
+          cat > "$RUNNER_TEMP/claude" <<'AGENT'
+          #!/bin/bash
+          set -eu
+          test "$(id -u)" != 0
+          [[ "$*" == *"--restricted"* ]]
+          [[ "$*" == *"--tools WebSearch"* ]]
+          [[ "$*" == *"--effort high --model sonnet"* ]]
+          grep '^apt=' >/dev/null
+          echo claude-complete
+          AGENT
+          chmod +x "$RUNNER_TEMP/claude"
+          printf 'agent = "claude"\nmodel = "sonnet"\nreasoning_effort = "high"\n' > "$HOME/.janitor"
+          sudo systemctl start janitor-review.service
+          sudo janitor status | grep claude-complete
+          sudo janitor install 01:30
+          systemctl is-active janitor-review.timer
+          echo 'agent = "unknown"' > "$HOME/.janitor"
+          if janitor review; then exit 1; fi
+          janitor check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: janitor-linux

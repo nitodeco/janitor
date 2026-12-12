@@ -1,8 +1,8 @@
+mod agent;
 mod install;
 
 use std::{
     env, fs,
-    io::Write,
     path::Path,
     process::{Command, ExitCode, Stdio},
 };
@@ -11,13 +11,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "Janitor maintains this Debian or Ubuntu host.
 
-  sudo janitor install /absolute/path/to/codex [HH:MM]
+  sudo janitor install [AGENT_PATH] [HH:MM]
                             Install six-hourly patches and daily review (default 03:00)
   sudo janitor status       Show schedules and recent patch and review logs
   janitor check             Show pending packages using the local APT cache
   sudo janitor patch        Refresh APT and apply the host's unattended-upgrades policy
-  janitor review [CODEX]    Send package versions, OS, kernel and pending updates to Codex
-                            for a read-only review with live web search";
+  janitor config            Show review settings from ~/.janitor or defaults
+  janitor review            Send package inventory to the selected agent for review";
 
 fn output(program: &str, args: &[&str]) -> Result<String> {
     let result = Command::new(program)
@@ -88,46 +88,12 @@ fn inventory() -> Result<String> {
     ))
 }
 
-fn review(codex: &str) -> Result<()> {
+fn review(installed_path: Option<&str>) -> Result<()> {
     if output("/usr/bin/id", &["-u"])?.trim() == "0" {
         return Err("run review as an unprivileged user".into());
     }
 
-    let snapshot = inventory()?;
-    let mut child = Command::new(codex)
-        .current_dir("/")
-        .args([
-            "--search",
-            "exec",
-            "--ignore-user-config",
-            "--disable",
-            "shell_tool",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
-            "--color",
-            "never",
-            "-",
-        ])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("cannot launch {codex}: {error}"))?;
-    let mut stdin = child.stdin.take().ok_or("missing Codex input")?;
-    let sent = writeln!(stdin, "{}\n{snapshot}", include_str!("review.txt"));
-    drop(stdin);
-    let status = child.wait()?;
-
-    if !status.success() {
-        return Err(format!(
-            "Codex failed ({status}). Check codex login status and CLI compatibility."
-        )
-        .into());
-    }
-
-    sent?;
-    Ok(())
+    agent::Config::load()?.review(installed_path, &inventory()?)
 }
 
 fn execute(args: &[String]) -> Result<()> {
@@ -135,8 +101,11 @@ fn execute(args: &[String]) -> Result<()> {
 
     match args.as_slice() {
         [] | ["help" | "--help" | "-h"] => println!("{HELP}"),
-        ["install", codex] => install::install(codex, "03:00")?,
-        ["install", codex, time] => install::install(codex, time)?,
+        ["install"] => install::install(None, "03:00")?,
+        ["install", path] if path.starts_with('/') => install::install(Some(path), "03:00")?,
+        ["install", time] => install::install(None, time)?,
+        ["install", path, time] => install::install(Some(path), time)?,
+        ["config"] => agent::Config::load()?.describe(),
         ["status"] => {
             run(
                 "/usr/bin/systemctl",
@@ -151,8 +120,8 @@ fn execute(args: &[String]) -> Result<()> {
         }
         ["check"] => print!("{}", check()?),
         ["patch"] => patch()?,
-        ["review"] => review("codex")?,
-        ["review", codex] => review(codex)?,
+        ["review"] => review(None)?,
+        ["review", path] => review(Some(path))?,
         _ => return Err(HELP.into()),
     }
 
