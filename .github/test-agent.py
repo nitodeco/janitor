@@ -43,7 +43,10 @@ elif binary == "pi":
     assert {"--no-tools", "--no-extensions", "--no-mcp"} <= set(arguments)
 
 assert "\napt=" in prompt
+assert "last three days" in prompt
 report = f"{binary}-complete"
+if binary == "codex":
+    report = f"ACTION REQUIRED\n{report}\nJANITOR_FIX apt=2\nJANITOR_FIX dpkg=3"
 if binary == "agy":
     print(json.dumps({"event": "init"}))
     print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": report}}))

@@ -1,19 +1,19 @@
 # Janitor
 
-Janitor keeps a Debian or Ubuntu server patched and asks your chosen coding agent to review security advisories against the software installed on that machine. Install it once per host. Each server runs independently, with no central controller, SSH inventory, or continuously running Janitor process.
+Janitor automatically patches a Debian or Ubuntu server. Optionally, a coding agent checks security advisories against installed packages and requests immediate updates for straightforward fixes. Install it once per host. Each server runs independently, with no central controller, SSH inventory, or continuously running Janitor process.
 
 | Local time | Job | What happens |
 | --- | --- | --- |
 | 00:00, 06:00, 12:00, 18:00 | Patch | Refresh APT, run `unattended-upgrade` as root, then list pending updates and the reboot marker. |
-| 03:00 by default | Review | Run the selected agent as the installing user with live web search when available and write a report to the systemd journal. |
+| 03:00 by default | Optional review | Check the last three days of security news, request eligible fixes, and verify package versions. |
 
-**Patching is automatic. Follow-up is manual.** Janitor sends no alerts, even for critical findings. Janitor requests advisory reports only. If the review fails, the patch job still runs.
+Both jobs write to the systemd journal. Janitor sends no alerts, even for critical findings. The patch timer runs independently of reviews.
 
 ## Install
 
 Use a Debian or Ubuntu host with systemd, a 64-bit ARM or x86 Linux installation, and a non-root account with sudo access. A Raspberry Pi running 64-bit Ubuntu uses the ARM64 build.
 
-Install one of the [supported agents](#supported-agents) and authenticate its CLI as the non-root user who will run reviews. Select it in `~/.janitor` if you use anything other than Codex.
+**Patching alone needs no agent, AI account, or API key.** For nightly reviews, install one of the [supported agents](#supported-agents) and authenticate its CLI as the non-root user who will run reviews.
 
 ```sh
 sudo apt-get update
@@ -22,7 +22,7 @@ sudo apt-get install -y unattended-upgrades curl ca-certificates
 
 Janitor uses the host's [unattended-upgrades policy](https://ubuntu.com/server/docs/how-to/software/automatic-updates/). Check the allowed repositories, exclusions, and reboot settings under `/etc/apt/apt.conf.d/`. To preview eligible upgrades before enabling the timers, run `sudo unattended-upgrade --dry-run --verbose`.
 
-Download the [latest release](https://github.com/nitodeco/janitor/releases/latest) and enable both timers from the same account.
+Download the [latest release](https://github.com/nitodeco/janitor/releases/latest) and enable patching. To also enable reviews, omit `--no-agent` from the last command inside the block.
 
 ```sh
 (
@@ -32,11 +32,27 @@ Download the [latest release](https://github.com/nitodeco/janitor/releases/lates
   archive="janitor-$(uname -m)-unknown-linux-musl.tar.gz"
   curl -fsSL "https://github.com/nitodeco/janitor/releases/latest/download/$archive" -o "$workdir/janitor.tar.gz"
   tar -xzf "$workdir/janitor.tar.gz" -C "$workdir" janitor
-  sudo "$workdir/janitor" install
+  sudo "$workdir/janitor" install --no-agent
 )
 ```
 
-The installer copies Janitor to `/usr/local/bin/janitor` and writes two services and two persistent timers under `/etc/systemd/system/`. It prints the next scheduled runs. A missed run can start when the server comes back online. Existing APT timers stay in place.
+The installer copies Janitor to `/usr/local/bin/janitor`, writes the selected systemd units under `/etc/systemd/system/`, and prints the next scheduled runs. A missed run can start when the server comes back online. Existing APT timers stay in place.
+
+| Switch modes | Effect |
+| --- | --- |
+| `sudo janitor install` | Enable patching and nightly reviews, defaulting to Codex. |
+| `sudo janitor install --no-agent` | Keep patching and remove the review service and timer. Your preferences remain on disk. |
+| `agent = "none"` in `~/.janitor` | Pause agent calls without removing the timer. Restore the agent name to resume. |
+
+## Automatic fixes
+
+A scheduled review can request an immediate patch run for a confirmed vulnerability with a known fixed package version. Janitor checks the package against the installed inventory and compares versions using `dpkg`. If an installed version is too old, it starts the same patch service used by the six-hour timer. **This can install all updates allowed by the host policy.** The privileged step receives no package names, commands, or repository URLs from the agent.
+
+Afterward, Janitor compares installed versions with the requested minimums. Look for `UPDATED` or `ACTION REQUIRED` after the original report. A version match does not verify that a running service or kernel has restarted. The agent can misidentify a fix. Check the cited advisories for important findings.
+
+Incomplete reviews, unrecognized reports and requests for absent packages do not trigger patches. Janitor leaves changes outside unattended-upgrades policy, such as manual configuration edits or release upgrades, for you. The standalone `janitor review` command only previews findings. Starting `janitor-review.service` runs the full automatic workflow.
+
+**Upgrading from 0.3 or earlier?** Run the new binary’s `install` command with your preferred time and agent path to refresh the systemd units. Replacing the binary alone leaves the old report-only service in place.
 
 ## Configure reviews
 
@@ -52,7 +68,7 @@ reasoning_effort = "medium"
 
 | Key | Accepted values |
 | --- | --- |
-| `agent` | `"codex"`, `"claude"`, `"grok"`, `"antigravity"`, `"opencode"`, or `"pi"` |
+| `agent` | `"codex"`, `"claude"`, `"grok"`, `"antigravity"`, `"opencode"`, `"pi"`, or `"none"` |
 | `model` | A model ID or alias supported by the selected CLI and account. Omit the line to use its default. |
 | `reasoning_effort` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, plus the agent-specific options below. Support depends on the model. |
 | `pi_search_extension` | Optional absolute path to a trusted Pi extension that registers `web_search`. |
@@ -91,7 +107,7 @@ sudo journalctl -u janitor-review.service --since today --no-pager
 | --- | --- |
 | `janitor check` | Show upgradable packages from the local APT cache and whether `/run/reboot-required` exists. |
 | `sudo janitor patch` | Refresh APT and **install eligible updates now**. |
-| `janitor review` | Run a one-off review in your terminal as a non-root user. |
+| `janitor review` | Preview the review as a non-root user without installing fixes. |
 | `sudo janitor install 01:30` | Change the daily review to 01:30 local time. Reinstalling without a time resets it to 03:00. |
 
 The patch schedule is fixed at six-hour intervals. To upgrade Janitor itself, repeat the download and install step with your preferred review time.
@@ -100,7 +116,7 @@ The patch schedule is fixed at six-hour intervals. To upgrade Janitor itself, re
 
 Janitor sends the contents of `/etc/os-release`, running kernel version, CPU architecture, installed dpkg package names and versions, pending APT updates, and reboot marker status to the selected agent. Package names can reveal internal software. Review the [prompt](src/review.txt) before enabling this on a sensitive host.
 
-The selected CLI may retain local session history. Scheduled reviews time out after 30 minutes. The prompt asks the agent to check the past seven days of news, actively exploited vulnerabilities, and distribution advisories, including fixes backported to older package versions.
+The selected CLI may retain local session history. Scheduled reviews time out after 30 minutes. The prompt asks the agent to check the past three days of news, outstanding actively exploited vulnerabilities regardless of age, and distribution advisories, including fixes backported to older package versions.
 
 Reports start with `CRITICAL`, `ACTION REQUIRED`, `NO CONFIRMED ISSUES`, or `INCOMPLETE` when the agent follows the requested format. Check the cited advisories before acting. The review can miss vulnerabilities and does not inventory container images, application dependencies, or services exposed to the network.
 
@@ -115,7 +131,10 @@ Reports start with `CRITICAL`, `ACTION REQUIRED`, `NO CONFIRMED ISSUES`, or `INC
 Stop future runs and let any active jobs finish before removing the files. Check for running jobs with `systemctl list-units --state=running,activating 'janitor-*.service'`.
 
 ```sh
-sudo systemctl disable --now janitor-patch.timer janitor-review.timer
+sudo systemctl disable --now janitor-patch.timer
+if test -f /etc/systemd/system/janitor-review.timer; then
+  sudo systemctl disable --now janitor-review.timer
+fi
 ```
 
 Once both services are idle, remove Janitor. This leaves the agent CLI, `~/.janitor`, unattended-upgrades, and their configuration in place.

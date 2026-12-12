@@ -28,17 +28,36 @@ jobs:
             install -m 755 .github/test-agent.py "$RUNNER_TEMP/$binary"
           done
           sudo mkdir -p /etc/systemd/system/janitor-patch.service.d
-          printf '[Unit]\nConditionPathExists=/never-run-live-upgrades-in-ci\n' | sudo tee /etc/systemd/system/janitor-patch.service.d/test.conf
+          printf '[Service]\nExecStart=\nExecStart=/usr/bin/touch /run/janitor-test-patched\n' | sudo tee /etc/systemd/system/janitor-patch.service.d/test.conf
+          cat > "$RUNNER_TEMP/packages" <<'PACKAGES'
+          #!/bin/sh
+          echo installed dpkg=1
+          if test -f /run/janitor-test-patched; then
+            echo installed apt=2
+          else
+            echo installed apt=1
+          fi
+          PACKAGES
+          chmod +x "$RUNNER_TEMP/packages"
           if ! test -x /usr/bin/unattended-upgrade; then
             sudo ln -s /usr/bin/false /usr/bin/unattended-upgrade
           fi
           tar -xzf target/dist/janitor-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP"
+          sudo "$RUNNER_TEMP/janitor" install --no-agent
+          systemctl is-active janitor-patch.timer
+          test ! -f /etc/systemd/system/janitor-review.timer
+          test ! -f /etc/systemd/system/janitor-review.service
+          sudo mkdir -p /etc/systemd/system/janitor-review.service.d
+          printf '[Service]\nBindReadOnlyPaths=%s/packages:/usr/bin/dpkg-query\n' "$RUNNER_TEMP" | sudo tee /etc/systemd/system/janitor-review.service.d/test.conf
           sudo "$RUNNER_TEMP/janitor" install "$RUNNER_TEMP/codex"
           sudo systemd-analyze verify /etc/systemd/system/janitor-*.{service,timer}
           systemctl is-active janitor-patch.timer
           systemctl is-active janitor-review.timer
           sudo systemctl start janitor-review.service
           sudo janitor status | grep codex-complete
+          sudo janitor status | grep 'UPDATED apt to 2'
+          sudo janitor status | grep 'ACTION REQUIRED: dpkg remains at 1'
+          sudo rm /run/janitor-test-patched
 
           for binary in claude grok agy opencode pi; do
             printf 'agent = "%s"\nmodel = "test-model"\nreasoning_effort = "high"\n' "$binary" > "$HOME/.janitor"
@@ -46,6 +65,15 @@ jobs:
             sudo systemctl start janitor-review.service
             sudo janitor status | grep "$binary-complete"
           done
+          test ! -f /run/janitor-test-patched
+          echo 'agent = "none"' > "$HOME/.janitor"
+          sudo systemctl reset-failed janitor-review.service
+          sudo systemctl start janitor-review.service
+          sudo janitor status | grep 'Agent reviews disabled'
+          test ! -f /run/janitor-test-patched
+          sudo janitor install --no-agent
+          systemctl is-active janitor-patch.timer
+          test ! -f /etc/systemd/system/janitor-review.timer
           sudo janitor install 01:30
           systemctl is-active janitor-review.timer
           echo 'agent = "unknown"' > "$HOME/.janitor"

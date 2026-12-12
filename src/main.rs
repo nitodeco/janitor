@@ -1,5 +1,6 @@
 mod agent;
 mod install;
+mod remediation;
 
 use std::{
     env, fs,
@@ -11,8 +12,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "Janitor maintains this Debian or Ubuntu host.
 
+  sudo janitor install --no-agent
+                            Enable six-hourly patches only
   sudo janitor install [AGENT_PATH] [HH:MM]
-                            Install six-hourly patches and daily review (default 03:00)
+                            Install patches and daily review with automatic package fixes (default 03:00)
   sudo janitor status       Show schedules and recent patch and review logs
   janitor check             Show pending packages using the local APT cache
   sudo janitor patch        Refresh APT and apply the host's unattended-upgrades policy
@@ -66,9 +69,7 @@ fn patch() -> Result<()> {
     Ok(())
 }
 
-fn inventory() -> Result<String> {
-    let release = fs::read_to_string("/etc/os-release")?;
-    let kernel = output("/usr/bin/uname", &["-rm"])?;
+fn installed_packages() -> Result<String> {
     let packages = output(
         "/usr/bin/dpkg-query",
         &[
@@ -76,11 +77,16 @@ fn inventory() -> Result<String> {
             "-f=${db:Status-Status} ${binary:Package}=${Version}\\n",
         ],
     )?;
-    let installed = packages
+    Ok(packages
         .lines()
         .filter_map(|line| line.strip_prefix("installed "))
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n"))
+}
+
+fn inventory(installed: &str) -> Result<String> {
+    let release = fs::read_to_string("/etc/os-release")?;
+    let kernel = output("/usr/bin/uname", &["-rm"])?;
 
     Ok(format!(
         "{release}\nKernel: {kernel}{}\nInstalled packages:\n{installed}",
@@ -88,12 +94,27 @@ fn inventory() -> Result<String> {
     ))
 }
 
-fn review(installed_path: Option<&str>) -> Result<()> {
+fn review(installed_path: Option<&str>, scheduled: bool) -> Result<()> {
     if output("/usr/bin/id", &["-u"])?.trim() == "0" {
         return Err("run review as an unprivileged user".into());
     }
 
-    agent::Config::load()?.review(installed_path, &inventory()?)
+    let config = agent::Config::load()?;
+
+    if config.disabled() {
+        println!("Agent reviews disabled.");
+        return Ok(());
+    }
+
+    let installed = installed_packages()?;
+    let report = config.review(installed_path, &inventory(&installed)?)?;
+    println!("{report}");
+
+    if scheduled {
+        remediation::request(&report, &installed)?;
+    }
+
+    Ok(())
 }
 
 fn execute(args: &[String]) -> Result<()> {
@@ -101,6 +122,7 @@ fn execute(args: &[String]) -> Result<()> {
 
     match args.as_slice() {
         [] | ["help" | "--help" | "-h"] => println!("{HELP}"),
+        ["install", "--no-agent"] => install::patch_only()?,
         ["install"] => install::install(None, "03:00")?,
         ["install", path] if path.starts_with('/') => install::install(Some(path), "03:00")?,
         ["install", time] => install::install(None, time)?,
@@ -120,8 +142,12 @@ fn execute(args: &[String]) -> Result<()> {
         }
         ["check"] => print!("{}", check()?),
         ["patch"] => patch()?,
-        ["review"] => review(None)?,
-        ["review", path] => review(Some(path))?,
+        ["review"] => review(None, false)?,
+        ["review", path] => review(Some(path), false)?,
+        ["scheduled-review"] => review(None, true)?,
+        ["scheduled-review", path] => review(Some(path), true)?,
+        ["apply-review"] => remediation::apply()?,
+        ["verify-review"] => remediation::verify()?,
         _ => return Err(HELP.into()),
     }
 

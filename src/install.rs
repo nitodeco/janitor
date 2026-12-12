@@ -42,12 +42,20 @@ fn service(options: &str) -> String {
     )
 }
 
+pub fn patch_only() -> Result<()> {
+    install_units(None, None)
+}
+
 pub fn install(agent_path: Option<&str>, time: &str) -> Result<()> {
     let uid = env::var("SUDO_UID")
         .map_err(|_| "run install via sudo from the review account")?
         .parse()?;
     validate(time, agent_path, uid)?;
 
+    install_units(agent_path, Some((uid, time)))
+}
+
+fn install_units(agent_path: Option<&str>, review_settings: Option<(u32, &str)>) -> Result<()> {
     for path in [
         "/run/systemd/system",
         "/usr/bin/unattended-upgrade",
@@ -57,9 +65,7 @@ pub fn install(agent_path: Option<&str>, time: &str) -> Result<()> {
     .chain(agent_path)
     {
         if !Path::new(path).try_exists()? {
-            return Err(
-                format!("missing {path}. Requires systemd, unattended-upgrades and the specified agent executable").into(),
-            );
+            return Err(format!("missing required path: {path}").into());
         }
     }
 
@@ -79,6 +85,39 @@ pub fn install(agent_path: Option<&str>, time: &str) -> Result<()> {
     let patch = service(&format!(
         "Environment=DEBIAN_FRONTEND=noninteractive\nExecStart={BINARY} patch"
     ));
+    fs::write("/etc/systemd/system/janitor-patch.service", patch)?;
+    fs::write(
+        "/etc/systemd/system/janitor-patch.timer",
+        timer("*-*-* 00/6:00:00"),
+    )?;
+
+    let timers = if let Some((uid, time)) = review_settings {
+        install_review(agent_path, uid, time)?;
+        &TIMERS[..]
+    } else {
+        let timer = "/etc/systemd/system/janitor-review.timer";
+        if Path::new(timer).try_exists()? {
+            run(SYSTEMCTL, &["disable", "--now", TIMERS[1]])?;
+            fs::remove_file(timer)?;
+        }
+
+        let service = "/etc/systemd/system/janitor-review.service";
+        if Path::new(service).try_exists()? {
+            fs::remove_file(service)?;
+        }
+
+        &TIMERS[..1]
+    };
+
+    run(SYSTEMCTL, &["daemon-reload"])?;
+    for action in ["enable", "restart"] {
+        run(SYSTEMCTL, &[&[action][..], timers].concat())?;
+    }
+
+    run(SYSTEMCTL, &["list-timers", "janitor-*"])
+}
+
+fn install_review(agent_path: Option<&str>, uid: u32, time: &str) -> Result<()> {
     let directory = agent_path
         .and_then(|path| Path::new(path).parent())
         .and_then(Path::to_str)
@@ -88,24 +127,25 @@ pub fn install(agent_path: Option<&str>, time: &str) -> Result<()> {
         .map(|path| format!(" {path}"))
         .unwrap_or_default();
     let review = service(&format!(
-        "User={uid}\nEnvironment=PATH={directory}/usr/local/bin:/usr/bin:/bin\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=full\nTimeoutStartSec=30min\nExecStart={BINARY} review{argument}"
+        "User={uid}
+Environment=PATH={directory}/usr/local/bin:/usr/bin:/bin
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+RuntimeDirectory=janitor-review
+RuntimeDirectoryMode=0700
+TimeoutStartSec=30min
+ExecStart={BINARY} scheduled-review{argument}
+ExecStartPost=+{BINARY} apply-review
+ExecStartPost={BINARY} verify-review"
     ));
+    fs::write("/etc/systemd/system/janitor-review.service", review)?;
+    fs::write(
+        "/etc/systemd/system/janitor-review.timer",
+        timer(&format!("*-*-* {time}:00")),
+    )?;
 
-    for (name, contents) in [
-        ("patch.service", patch),
-        ("review.service", review),
-        ("patch.timer", timer("*-*-* 00/6:00:00")),
-        ("review.timer", timer(&format!("*-*-* {time}:00"))),
-    ] {
-        fs::write(format!("/etc/systemd/system/janitor-{name}"), contents)?;
-    }
-
-    run(SYSTEMCTL, &["daemon-reload"])?;
-    for action in ["enable", "restart"] {
-        run(SYSTEMCTL, &[action, TIMERS[0], TIMERS[1]])?;
-    }
-
-    run(SYSTEMCTL, &["list-timers", "janitor-*"])
+    Ok(())
 }
 
 #[cfg(test)]

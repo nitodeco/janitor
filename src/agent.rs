@@ -13,6 +13,8 @@ use std::{
 enum Agent {
     #[default]
     Codex,
+    #[serde(rename = "none")]
+    Disabled,
     Claude,
     #[serde(alias = "grok-build")]
     Grok,
@@ -25,6 +27,7 @@ enum Agent {
 impl Agent {
     fn name(&self) -> &'static str {
         match self {
+            Self::Disabled => "none",
             Self::Codex => "codex",
             Self::Claude => "claude",
             Self::Grok => "grok",
@@ -44,6 +47,7 @@ impl Agent {
     fn configure(&self, command: &mut Command, config: &Config) {
         let effort = config.effort();
         match self {
+            Self::Disabled => unreachable!("disabled reviews do not launch an agent"),
             Self::Codex => {
                 command.args([
                     "--search",
@@ -168,6 +172,10 @@ impl Config {
     fn parse(contents: &str) -> Result<Self> {
         let config: Self = toml::from_str(contents)?;
 
+        if config.disabled() {
+            return Ok(config);
+        }
+
         if let Some(model) = &config.model
             && (model.is_empty()
                 || model.starts_with('-')
@@ -198,7 +206,16 @@ impl Config {
         self.reasoning_effort.as_deref().unwrap_or("medium")
     }
 
+    pub fn disabled(&self) -> bool {
+        matches!(self.agent, Agent::Disabled)
+    }
+
     pub fn describe(&self) {
+        if self.disabled() {
+            println!("agent: none");
+            return;
+        }
+
         println!(
             "agent: {}\nmodel: {}\nreasoning_effort: {}",
             self.agent.name(),
@@ -264,7 +281,7 @@ impl Config {
         }
     }
 
-    pub fn review(&self, installed_path: Option<&str>, snapshot: &str) -> Result<()> {
+    pub fn review(&self, installed_path: Option<&str>, snapshot: &str) -> Result<String> {
         let name = self.agent.name();
         let mut command = self.command(installed_path);
 
@@ -294,8 +311,7 @@ impl Config {
         }
 
         sent?;
-        println!("{}", self.report(std::str::from_utf8(&output.stdout)?)?);
-        Ok(())
+        self.report(std::str::from_utf8(&output.stdout)?)
     }
 }
 
@@ -322,6 +338,16 @@ fn antigravity_report(stream: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_can_be_disabled_without_deleting_preferences() {
+        assert!(
+            Config::parse("agent = 'none'\nmodel = 'sonnet'")
+                .unwrap()
+                .disabled()
+        );
+        assert!(!Config::default().disabled());
+    }
 
     #[test]
     fn default_review_keeps_codex_read_only() {
