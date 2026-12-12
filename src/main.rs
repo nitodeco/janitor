@@ -1,3 +1,5 @@
+mod install;
+
 use std::{
     env, fs,
     io::Write,
@@ -9,6 +11,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "Janitor maintains this Debian or Ubuntu host.
 
+  sudo janitor install /absolute/path/to/codex [HH:MM]
+                            Install six-hourly patches and daily review (default 03:00)
   janitor check             Show pending packages using the local APT cache
   sudo janitor patch        Refresh APT and apply the host's unattended-upgrades policy
   janitor review [CODEX]    Send package versions, OS, kernel and pending updates to Codex
@@ -130,6 +134,8 @@ fn execute(args: &[String]) -> Result<()> {
 
     match args.as_slice() {
         [] | ["help" | "--help" | "-h"] => println!("{HELP}"),
+        ["install", codex] => install::install(codex, "03:00")?,
+        ["install", codex, time] => install::install(codex, time)?,
         ["check"] => print!("{}", check()?),
         ["patch"] => patch()?,
         ["review"] => review("codex")?,
