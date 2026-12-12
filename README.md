@@ -11,30 +11,25 @@ Both jobs write to the systemd journal. Janitor sends no alerts, even for critic
 
 ## Install
 
-Use a Debian or Ubuntu host with systemd, a 64-bit ARM or x86 Linux installation, and a non-root account with sudo access. A Raspberry Pi running 64-bit Ubuntu uses the ARM64 build.
-
-**Patching alone needs no agent, AI account, or API key.** For nightly reviews, install one of the [supported agents](#supported-agents) and authenticate its CLI as the non-root user who will run reviews.
+On a 64-bit Debian or Ubuntu server with systemd (x86_64 or ARM64), run:
 
 ```sh
-sudo apt-get update
-sudo apt-get install -y unattended-upgrades curl ca-certificates
+curl -fsSL https://raw.githubusercontent.com/nitodeco/janitor/main/install.sh | sudo bash
 ```
 
-Janitor uses the host's [unattended-upgrades policy](https://ubuntu.com/server/docs/how-to/software/automatic-updates/). Check the allowed repositories, exclusions, and reboot settings under `/etc/apt/apt.conf.d/`. To preview eligible upgrades before enabling the timers, run `sudo unattended-upgrade --dry-run --verbose`.
+A fresh install enables automatic patching every six hours. **No AI account or agent is required.** Check the timers and recent logs with `sudo janitor status`.
 
-Download the [latest release](https://github.com/nitodeco/janitor/releases/latest) and enable patching. To also enable reviews, omit `--no-agent` from the last command inside the block.
+The [installer](install.sh) runs as root. It installs missing prerequisites with APT, downloads the [latest release](https://github.com/nitodeco/janitor/releases/latest) for your CPU, and verifies the archive against GitHub’s SHA-256 digest before running the binary. To inspect the script before running it, download it with `curl -fsSL https://raw.githubusercontent.com/nitodeco/janitor/main/install.sh -o install.sh`, review it, then run `sudo bash install.sh`.
+
+For optional nightly reviews, authenticate a [supported agent](#supported-agents) as a non-root user and run the following command from that account. The default agent is Codex. Omit `02:30` to use 03:00 local time.
 
 ```sh
-(
-  set -eu
-  workdir=$(mktemp -d)
-  trap 'rm -rf "$workdir"' EXIT
-  archive="janitor-$(uname -m)-unknown-linux-musl.tar.gz"
-  curl -fsSL "https://github.com/nitodeco/janitor/releases/latest/download/$archive" -o "$workdir/janitor.tar.gz"
-  tar -xzf "$workdir/janitor.tar.gz" -C "$workdir" janitor
-  sudo "$workdir/janitor" install --no-agent
-)
+curl -fsSL https://raw.githubusercontent.com/nitodeco/janitor/main/install.sh | sudo bash -s -- --agent 02:30
 ```
+
+Rerunning the plain installer updates the binary and keeps existing review units, including their account and schedule. Pass `--no-agent` explicitly to remove reviews. The installer leaves `~/.janitor` untouched.
+
+Janitor uses the host's [unattended-upgrades policy](https://ubuntu.com/server/docs/how-to/software/automatic-updates/). Check the allowed repositories, exclusions, and reboot settings under `/etc/apt/apt.conf.d/`. Preview eligible upgrades with `sudo unattended-upgrade --dry-run --verbose`.
 
 The installer copies Janitor to `/usr/local/bin/janitor`, writes the selected systemd units under `/etc/systemd/system/`, and prints the next scheduled runs. A missed run can start when the server comes back online. Existing APT timers stay in place.
 

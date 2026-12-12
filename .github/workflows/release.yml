@@ -17,6 +17,8 @@ jobs:
         with:
           persist-credentials: false
       - run: |
+          bash -n install.sh
+          shellcheck install.sh
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
@@ -42,6 +44,15 @@ jobs:
           if ! test -x /usr/bin/unattended-upgrade; then
             sudo ln -s /usr/bin/false /usr/bin/unattended-upgrade
           fi
+          curl -fsSL "file://$PWD/install.sh" | sudo bash
+          systemctl is-active janitor-patch.timer
+          test ! -f /etc/systemd/system/janitor-review.timer
+          sudo janitor status
+          curl -fsSL "file://$PWD/install.sh" | sudo bash -s -- --agent 01:23
+          grep -F '01:23:00' /etc/systemd/system/janitor-review.timer
+          systemctl is-active janitor-review.timer
+          curl -fsSL "file://$PWD/install.sh" | sudo bash
+          grep -F '01:23:00' /etc/systemd/system/janitor-review.timer
           tar -xzf target/dist/janitor-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP"
           sudo "$RUNNER_TEMP/janitor" install --no-agent
           systemctl is-active janitor-patch.timer
