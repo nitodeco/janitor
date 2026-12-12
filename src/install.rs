@@ -76,8 +76,12 @@ pub fn install(codex: &str, time: &str) -> Result<()> {
     let patch = service(&format!(
         "Environment=DEBIAN_FRONTEND=noninteractive\nExecStart={BINARY} patch"
     ));
+    let directory = Path::new(codex)
+        .parent()
+        .and_then(Path::to_str)
+        .ok_or("invalid Codex path")?;
     let review = service(&format!(
-        "User={uid}\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=full\nTimeoutStartSec=30min\nExecStart={BINARY} review {codex}"
+        "User={uid}\nEnvironment=PATH={directory}:/usr/local/bin:/usr/bin:/bin\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=full\nTimeoutStartSec=30min\nExecStart={BINARY} review {codex}"
     ));
 
     for (name, contents) in [

@@ -13,6 +13,7 @@ const HELP: &str = "Janitor maintains this Debian or Ubuntu host.
 
   sudo janitor install /absolute/path/to/codex [HH:MM]
                             Install six-hourly patches and daily review (default 03:00)
+  sudo janitor status       Show schedules and recent patch and review logs
   janitor check             Show pending packages using the local APT cache
   sudo janitor patch        Refresh APT and apply the host's unattended-upgrades policy
   janitor review [CODEX]    Send package versions, OS, kernel and pending updates to Codex
@@ -136,6 +137,18 @@ fn execute(args: &[String]) -> Result<()> {
         [] | ["help" | "--help" | "-h"] => println!("{HELP}"),
         ["install", codex] => install::install(codex, "03:00")?,
         ["install", codex, time] => install::install(codex, time)?,
+        ["status"] => {
+            run(
+                "/usr/bin/systemctl",
+                &["list-timers", "--all", "--no-pager", "janitor-*"],
+            )?;
+            for unit in ["janitor-patch.service", "janitor-review.service"] {
+                run(
+                    "/usr/bin/journalctl",
+                    &["--no-pager", "-n", "40", "-u", unit],
+                )?;
+            }
+        }
         ["check"] => print!("{}", check()?),
         ["patch"] => patch()?,
         ["review"] => review("codex")?,
