@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [0.3.0](https://github.com/nitodeco/janitor/compare/9f1ba08bdeb279311cb9ba2473734990d12894bd..0.3.0) - 2026-12-12
+#### Features
+- support Grok Build, Antigravity, OpenCode and Pi for security reviews - ([9f1ba08](https://github.com/nitodeco/janitor/commit/9f1ba08bdeb279311cb9ba2473734990d12894bd)) - nitodeco
+
+- - -
+
 ## [0.2.0](https://github.com/nitodeco/janitor/compare/7eaee2d36145c0e21889c55e748f2d9e5a697c34..0.2.0) - 2026-12-12
 #### Features
 - configure Codex or Claude Code, model and reasoning effort in ~/.janitor - ([c839e6b](https://github.com/nitodeco/janitor/commit/c839e6bc311d30634eebf2fc3560fcb192ca39ec)) - nitodeco
