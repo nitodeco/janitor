@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [0.2.0](https://github.com/nitodeco/janitor/compare/7eaee2d36145c0e21889c55e748f2d9e5a697c34..0.2.0) - 2026-12-12
+#### Features
+- configure Codex or Claude Code, model and reasoning effort in ~/.janitor - ([c839e6b](https://github.com/nitodeco/janitor/commit/c839e6bc311d30634eebf2fc3560fcb192ca39ec)) - nitodeco
+#### Documentation
+- explain automatic patching, Codex reviews and server setup - ([7eaee2d](https://github.com/nitodeco/janitor/commit/7eaee2d36145c0e21889c55e748f2d9e5a697c34)) - nitodeco
+
+- - -
+
 ## [0.1.0](https://github.com/nitodeco/janitor/compare/62f65712901019357d8af329941f23fad54ba8ed..0.1.0) - 2026-12-12
 #### Features
 - publish Janitor for ARM64 and x86_64 Linux servers through GitHub Releases - ([780cf72](https://github.com/nitodeco/janitor/commit/780cf7210659c5a3ec3b40fb300b74191c112857)) - nitodeco
