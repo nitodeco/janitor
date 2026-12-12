@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [0.4.0](https://github.com/nitodeco/janitor/compare/b27f29eb58df727806fe26b1c9df087fdf26dfa8..0.4.0) - 2026-12-12
+#### Features
+- make reviews optional and apply verified package updates after three-day reviews - ([b27f29e](https://github.com/nitodeco/janitor/commit/b27f29eb58df727806fe26b1c9df087fdf26dfa8)) - nitodeco
+
+- - -
+
 ## [0.3.0](https://github.com/nitodeco/janitor/compare/9f1ba08bdeb279311cb9ba2473734990d12894bd..0.3.0) - 2026-12-12
 #### Features
 - support Grok Build, Antigravity, OpenCode and Pi for security reviews - ([9f1ba08](https://github.com/nitodeco/janitor/commit/9f1ba08bdeb279311cb9ba2473734990d12894bd)) - nitodeco
