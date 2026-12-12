@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Build static binaries
+        run: bash .github/build-linux.sh
+      - name: Verify timers and run a review with a test agent
+        run: |
+          cat > "$RUNNER_TEMP/codex" <<'AGENT'
+          #!/bin/bash
+          set -eu
+          test "$(id -u)" != 0
+          [[ "$*" == *"--search exec"* ]]
+          [[ "$*" == *"--sandbox read-only"* ]]
+          grep '^apt=' >/dev/null
+          echo review-complete
+          AGENT
+          chmod +x "$RUNNER_TEMP/codex"
+          sudo mkdir -p /etc/systemd/system/janitor-patch.service.d
+          printf '[Unit]\nConditionPathExists=/never-run-live-upgrades-in-ci\n' | sudo tee /etc/systemd/system/janitor-patch.service.d/test.conf
+          if ! test -x /usr/bin/unattended-upgrade; then
+            sudo ln -s /usr/bin/false /usr/bin/unattended-upgrade
+          fi
+          tar -xzf target/dist/janitor-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP"
+          sudo "$RUNNER_TEMP/janitor" install "$RUNNER_TEMP/codex"
+          sudo systemd-analyze verify /etc/systemd/system/janitor-*.{service,timer}
+          systemctl is-active janitor-patch.timer
+          systemctl is-active janitor-review.timer
+          sudo systemctl start janitor-review.service
+          sudo janitor status | grep review-complete
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: janitor-linux
+          path: target/dist/
+
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: janitor-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+
+      - name: Install Cocogitto
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL https://github.com/cocogitto/cocogitto/releases/download/7.0.0/cocogitto-7.0.0-x86_64-unknown-linux-musl.tar.gz -o cog.tar.gz
+          echo 'e03938ff2c4c86d71c00c0f3284dbbe95c5ca76fe34a51f33e945c23010d59bb  cog.tar.gz' | sha256sum --check
+          tar -xzf cog.tar.gz
+          echo "$RUNNER_TEMP/x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+
+      - name: Prepare version and changelog
+        id: bump
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          if git describe --tags --abbrev=0 >/dev/null 2>&1; then
+            cog bump --auto --skip-ci -H default
+          else
+            cog bump --minor --skip-ci -H default
+          fi
+          if [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            exit 0
+          fi
+          if version=$(git describe --tags --exact-match 2>/dev/null); then
+            cog changelog --at "$version" > "$RUNNER_TEMP/notes.md"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and publish release
+        if: steps.bump.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            exit 0
+          fi
+          bash .github/build-linux.sh
+          git push --atomic origin HEAD:main "refs/tags/$VERSION"
+          gh release create "$VERSION" --verify-tag --title "$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" target/dist/*.tar.gz
