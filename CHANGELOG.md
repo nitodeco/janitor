@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [0.5.0](https://github.com/nitodeco/janitor/compare/8f0ebbfa8b007e2f56dddaf9d1c39393e0d7ae90..0.5.0) - 2026-12-12
+#### Features
+- install Janitor on Debian and Ubuntu with a single command - ([8f0ebbf](https://github.com/nitodeco/janitor/commit/8f0ebbfa8b007e2f56dddaf9d1c39393e0d7ae90)) - nitodeco
+
+- - -
+
 ## [0.4.0](https://github.com/nitodeco/janitor/compare/b27f29eb58df727806fe26b1c9df087fdf26dfa8..0.4.0) - 2026-12-12
 #### Features
 - make reviews optional and apply verified package updates after three-day reviews - ([b27f29e](https://github.com/nitodeco/janitor/commit/b27f29eb58df727806fe26b1c9df087fdf26dfa8)) - nitodeco
