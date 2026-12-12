@@ -1,19 +1,19 @@
 # Janitor
 
-Janitor keeps a Debian or Ubuntu server patched and asks Codex or Claude Code to review security advisories against the software installed on that machine. Install it once per host. Each server runs independently, with no central controller, SSH inventory, or continuously running Janitor process.
+Janitor keeps a Debian or Ubuntu server patched and asks your chosen coding agent to review security advisories against the software installed on that machine. Install it once per host. Each server runs independently, with no central controller, SSH inventory, or continuously running Janitor process.
 
 | Local time | Job | What happens |
 | --- | --- | --- |
 | 00:00, 06:00, 12:00, 18:00 | Patch | Refresh APT, run `unattended-upgrade` as root, then list pending updates and the reboot marker. |
-| 03:00 by default | Review | Run the selected agent as the installing user with live web search and write a report to the systemd journal. |
+| 03:00 by default | Review | Run the selected agent as the installing user with live web search when available and write a report to the systemd journal. |
 
-**Patching is automatic. Follow-up is manual.** Janitor sends no alerts, even for critical findings. The review agent cannot apply fixes. If the review fails, the patch job still runs.
+**Patching is automatic. Follow-up is manual.** Janitor sends no alerts, even for critical findings. Janitor requests advisory reports only. If the review fails, the patch job still runs.
 
 ## Install
 
 Use a Debian or Ubuntu host with systemd, a 64-bit ARM or x86 Linux installation, and a non-root account with sudo access. A Raspberry Pi running 64-bit Ubuntu uses the ARM64 build.
 
-Install [Codex CLI](https://developers.openai.com/codex/cli/) (default) or [Claude Code](https://code.claude.com/docs/en/cli-reference) on the server. Sign in as the non-root user who will run reviews. Check authentication with `codex login status` or `claude auth status`. For Claude Code, [select the agent](#configure-reviews) before the first review.
+Install one of the [supported agents](#supported-agents) and authenticate its CLI as the non-root user who will run reviews. Select it in `~/.janitor` if you use anything other than Codex.
 
 ```sh
 sudo apt-get update
@@ -52,13 +52,27 @@ reasoning_effort = "medium"
 
 | Key | Accepted values |
 | --- | --- |
-| `agent` | `"codex"` or `"claude"` |
+| `agent` | `"codex"`, `"claude"`, `"grok"`, `"antigravity"`, `"opencode"`, or `"pi"` |
 | `model` | A model ID or alias supported by the selected CLI and account. Omit the line to use its default. |
-| `reasoning_effort` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, or Codex-only `"ultra"`. Support depends on the model. |
+| `reasoning_effort` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, plus the agent-specific options below. Support depends on the model. |
+| `pi_search_extension` | Optional absolute path to a trusted Pi extension that registers `web_search`. |
 
 Change or remove the model when switching providers. Invalid configuration stops the review without falling back to another provider. Patching ignores this file. Keep credentials in the agent’s authentication store.
 
-Scheduled reviews search `/usr/local/bin`, `/usr/bin`, `/bin`, and `~/.local/bin`. For a custom installation, pass the full path at install time, for example `sudo janitor install "$(command -v codex)"`. Janitor adds that directory to the service search path. Existing installations with a Codex path can still switch to Claude Code via the config file.
+Scheduled reviews search `/usr/local/bin`, `/usr/bin`, `/bin`, and `~/.local/bin`. For a custom installation, pass the full path at install time, for example `sudo janitor install "$(command -v codex)"`. Janitor adds that directory to the service search path. Existing installations with a Codex path can switch agents via the config file.
+
+### Supported agents
+
+| Agent | Config value | Executable | Review behavior |
+| --- | --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/cli/) | `codex` | `codex` | Read-only sandbox, shell tool disabled, live search enabled. Also accepts `ultra` effort. |
+| [Claude Code](https://code.claude.com/docs/en/cli-reference) | `claude` | `claude` | Restricted mode with WebSearch only and external MCP servers disabled. |
+| [Grok Build](https://github.com/xai-org/grok-build) | `grok` or `grok-build` | `grok` | Single-turn mode with the web search tool and no subagents. Also accepts `none` and `minimal`. |
+| [Antigravity](https://antigravity.google/docs/cli/headless/) | `antigravity` or `agy` | `agy` | Plan mode with commands, file access and MCP calls denied. Only the final response goes to the journal. Also accepts `none`. |
+| [OpenCode](https://opencode.ai/docs/websearch) | `opencode` | `opencode` | Uses a search-only agent. Configure a search provider before scheduling. Use `provider/model` for the model. Effort maps to the model variant and also accepts `minimal` and `none`. |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md) | `pi` | `pi` | No built-in tools, auto-loaded extensions or MCP. Effort maps to thinking level and also accepts `off` and `minimal`. |
+
+**Pi needs an extension for live search.** Without one, Janitor labels its report `INCOMPLETE` and Pi can still review the supplied inventory. To enable search, set `pi_search_extension` to an absolute file path in `~/.janitor`. Janitor explicitly loads that extension and selects its `web_search` tool. Extension code runs with your account’s privileges, so only use code you trust.
 
 ## Check the server
 
@@ -86,7 +100,7 @@ The patch schedule is fixed at six-hour intervals. To upgrade Janitor itself, re
 
 Janitor sends the contents of `/etc/os-release`, running kernel version, CPU architecture, installed dpkg package names and versions, pending APT updates, and reboot marker status to the selected agent. Package names can reveal internal software. Review the [prompt](src/review.txt) before enabling this on a sensitive host.
 
-Codex runs with a read-only sandbox, shell tool disabled, and user config ignored. Claude Code runs in restricted mode with only WebSearch enabled and no external MCP servers. Scheduled reviews time out after 30 minutes. The prompt asks the agent to check the past seven days of news, actively exploited vulnerabilities, and distribution advisories, including fixes backported to older package versions.
+The selected CLI may retain local session history. Scheduled reviews time out after 30 minutes. The prompt asks the agent to check the past seven days of news, actively exploited vulnerabilities, and distribution advisories, including fixes backported to older package versions.
 
 Reports start with `CRITICAL`, `ACTION REQUIRED`, `NO CONFIRMED ISSUES`, or `INCOMPLETE` when the agent follows the requested format. Check the cited advisories before acting. The review can miss vulnerabilities and does not inventory container images, application dependencies, or services exposed to the network.
 
